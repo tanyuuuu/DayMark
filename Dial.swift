@@ -18,10 +18,15 @@ struct DayDial: View {
     let blocks: [Block]
     let now: Date
     let live: Bool
-    let selected: UUID?
+    let highlightedBlock: UUID?
+    let chosenStart: Date?
+    let draftMinutes: Int
+    var chooseStart: (Date) -> Void
+    @State private var hoveredStart: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let draftStart = hoveredStart ?? chosenStart
         ZStack {
             Canvas { context, size in
                 let center = CGPoint(x: size.width / 2, y: size.height / 2)
@@ -58,7 +63,7 @@ struct DayDial: View {
             ZStack {
                 ForEach(blocks) { block in
                     let active = live && block.start <= now && now < block.end
-                    let highlighted = active || block.id == selected
+                    let highlighted = active || block.id == highlightedBlock
                     DialArc(start: day.fraction(block.start), end: day.fraction(block.end))
                         .stroke(Palette.mint.opacity(highlighted ? 1 : 0.50),
                                 style: StrokeStyle(lineWidth: highlighted ? 9 : 5, lineCap: .round))
@@ -72,25 +77,69 @@ struct DayDial: View {
                     .stroke(Palette.mint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                     .animation(reduceMotion ? nil : .linear(duration: 1), value: day.fraction(now))
             }
+            if let draftStart {
+                let end = draftStart.addingTimeInterval(Double(draftMinutes) * 60)
+                DialArc(start: day.fraction(draftStart), end: day.fraction(end))
+                    .stroke(Palette.mint.opacity(0.85), style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [2, 5]))
+            }
             VStack(spacing: 6) {
-                Text(live ? "Local time" : "Time planned")
+                Text(draftStart != nil ? "Task starts" : live ? "Local time" : "Time planned")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Palette.dialMuted)
-                if live {
-                    Text(now.clockText)
+                if let time = draftStart ?? (live ? now : nil) {
+                    Text(time.clockText)
                         .font(.system(size: 45, weight: .light, design: .monospaced))
+                        .foregroundStyle(draftStart == nil ? .white : Palette.mint)
                         .contentTransition(.numericText())
                 } else {
                     Text(durationLabel(day.scheduledMinutes(blocks)))
                         .font(.system(size: 34, weight: .light, design: .monospaced))
+                        .foregroundStyle(.white)
                 }
             }
-            .foregroundStyle(.white)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: now.clockText)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: (draftStart ?? now).clockText)
         }
         .aspectRatio(1, contentMode: .fit)
-        .accessibilityElement(children: .combine)
+        .overlay {
+            GeometryReader { geometry in
+                Circle()
+                    .fill(.clear)
+                    .contentShape(Circle())
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let point):
+                            hoveredStart = DialSelection.time(at: point, size: geometry.size, day: day)
+                        case .ended:
+                            hoveredStart = nil
+                        }
+                    }
+                    .onTapGesture { point in
+                        if let date = DialSelection.time(at: point, size: geometry.size, day: day) {
+                            chooseStart(date)
+                        }
+                    }
+                    .accessibilityHidden(true)
+            }
+        }
+        .onChange(of: day.start) { hoveredStart = nil }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(live ? "24-hour dial, local time \(now.clockText)" : "24-hour dial, \(durationLabel(day.scheduledMinutes(blocks))) planned")
+        .accessibilityHint("To choose a start time with the keyboard, use Start time and duration.")
+    }
+}
+
+enum DialSelection {
+    static func time(at point: CGPoint, size: CGSize, day: Day) -> Date? {
+        let x = point.x - size.width / 2
+        let y = point.y - size.height / 2
+        let width = min(size.width, size.height)
+        let distance = hypot(x, y)
+        guard distance >= width * 0.25, distance <= width * 0.5, width > 0 else { return nil }
+        let angle = atan2(x, -y)
+        let rotation = (angle < 0 ? angle + 2 * .pi : angle) / (2 * .pi)
+        let count = Int(ceil(day.end.timeIntervalSince(day.start) / 900))
+        let slot = min(count - 1, Int((Double(count) * rotation).rounded()))
+        return day.start.addingTimeInterval(Double(slot) * 900)
     }
 }
 

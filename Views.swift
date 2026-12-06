@@ -8,6 +8,9 @@ struct Planner: View {
     @State private var hoveredBlock: UUID?
     @State private var editing: Block?
     @State private var showPhoneSetup = false
+    @State private var showMacHelp = false
+    @State private var showDatePicker = false
+    @State private var showTiming = false
     @State private var taskName = ""
     @State private var manualStart: Date?
     @State private var taskMinutes = 30
@@ -31,7 +34,6 @@ struct Planner: View {
                         .frame(minWidth: 352, maxWidth: .infinity)
                 }
                 .padding(24)
-                footer
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Palette.paper)
@@ -40,6 +42,11 @@ struct Planner: View {
             }
             .sheet(isPresented: $showPhoneSetup) {
                 PhoneSetup(phone: schedule.phone, schedule: schedule)
+            }
+            .alert("Mac reminders are off", isPresented: $showMacHelp) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Open System Settings → Notifications → Daymark and turn on Allow notifications.")
             }
             .onChange(of: window.newBlockRequest) {
                 if window.takeNewBlockRequest() { taskFocused = true }
@@ -66,19 +73,21 @@ struct Planner: View {
             Text("Daymark").font(.system(size: 18, weight: .semibold))
             Spacer()
             Button {
-                window.setPinned(!window.pinned)
-            } label: {
-                Label(window.pinned ? "Pinned" : "Keep on top", systemImage: window.pinned ? "pin.fill" : "pin")
-            }
-            .buttonStyle(DaymarkButton(selected: window.pinned))
-            .help(window.pinned ? "Let other windows cover Daymark" : "Keep Daymark above other windows")
-            Button {
                 window.setCompact(true)
             } label: {
-                Label("Compact", systemImage: "rectangle.inset.filled")
+                Label("Mini window", systemImage: "rectangle.inset.filled")
             }
             .buttonStyle(DaymarkButton())
-            .help("Switch to the always-on-top mini timetable")
+            .help("Keep the countdown above other windows")
+            PlannerOptions(phone: schedule.phone, notice: schedule.notice, pinned: window.pinned,
+                           togglePin: { window.setPinned(!window.pinned) },
+                           macReminders: {
+                               if schedule.notice == .denied {
+                                   showMacHelp = true
+                               } else {
+                                   Task { await schedule.enableReminders() }
+                               }
+                           }, phoneReminders: { showPhoneSetup = true })
         }
         .padding(.horizontal, 24)
         .frame(height: 56)
@@ -86,22 +95,19 @@ struct Planner: View {
 
     private func dialPanel(day: Day, items: [Block], now: Date, live: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("24-hour dial", systemImage: "circle.dashed")
-                    .font(.system(size: 13, weight: .medium))
-                Spacer()
-                if live {
-                    Circle().fill(Palette.mint).frame(width: 6, height: 6)
-                        .accessibilityHidden(true)
-                    Text("Live")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.dialMuted)
-                }
-            }
+            Label("Tap the dial to set a start time", systemImage: "cursorarrow")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Palette.dialMuted)
 
             Spacer(minLength: 0)
 
-            DayDial(day: day, blocks: items, now: now, live: live, selected: hoveredBlock)
+            DayDial(day: day, blocks: items, now: now, live: live, highlightedBlock: hoveredBlock,
+                    chosenStart: manualStart, draftMinutes: taskMinutes) { date in
+                guard !schedule.loadError else { return }
+                manualStart = date
+                quickError = nil
+                taskFocused = true
+            }
                 .frame(maxWidth: 328)
                 .frame(maxWidth: .infinity)
                 .layoutPriority(1)
@@ -130,49 +136,18 @@ struct Planner: View {
 
     private func agenda(day: Day, items: [Block], now: Date, live: Bool) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(live ? "Today" : day.start.formatted(.dateTime.weekday(.wide)))
-                        .font(.system(size: 38, weight: .regular))
-                        .tracking(-1.5)
-                        .contentTransition(.opacity)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(day.start.formatted(.dateTime.weekday(.wide).month(.wide).day().year()))
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.muted)
-                }
-                .lineLimit(1)
-                Spacer()
-                Button { stepDay(-1, from: day.start) } label: {
-                    Image(systemName: "chevron.left").frame(width: 14)
-                }
-                .buttonStyle(DaymarkButton())
-                .help("Previous day")
-                .accessibilityLabel("Previous day")
-                Button { stepDay(1, from: day.start) } label: {
-                    Image(systemName: "chevron.right").frame(width: 14)
-                }
-                .buttonStyle(DaymarkButton())
-                .help("Next day")
-                .accessibilityLabel("Next day")
-            }
+            dateHeading(day: day, now: now, live: live)
 
             quickAdd(day: day, now: now)
 
-            HStack(spacing: 8) {
-                Text("Your tasks")
-                    .font(.system(size: 15, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Text("\(items.count)")
-                    .font(.system(size: 12))
-                    .monospacedDigit()
-                    .foregroundStyle(Palette.muted)
-                Spacer()
-                if !live {
-                    Button("Today") { animate { chosenDay = nil } }
-                        .buttonStyle(DaymarkButton())
-                }
+            if schedule.loadError {
+                Label("Couldn’t read your saved schedule", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
             }
+
+            Text("Tasks")
+                .font(.system(size: 15, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
 
             if items.isEmpty {
                 VStack(spacing: 8) {
@@ -234,10 +209,6 @@ struct Planner: View {
                         .foregroundStyle(Palette.muted)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "pencil")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.muted)
-                    .accessibilityHidden(true)
             }
             .padding(.horizontal, 12)
             .frame(height: 54)
@@ -254,41 +225,47 @@ struct Planner: View {
         .disabled(schedule.loadError)
     }
 
-    private var footer: some View {
-        HStack(spacing: 8) {
-            if schedule.loadError {
-                Label("Couldn’t read your saved schedule", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.red)
-            } else {
-                switch schedule.notice {
-                case .ready:
-                    Label("Reminders on", systemImage: "bell")
-                case .off:
-                    Button { Task { await schedule.enableReminders() } } label: {
-                        Label("Enable reminders", systemImage: "bell")
-                    }.buttonStyle(.link)
-                case .denied:
-                    Label("Allow Daymark in System Settings › Notifications", systemImage: "bell.slash")
-                case .failed:
-                    Button { Task { await schedule.enableReminders() } } label: {
-                        Label("Retry reminders", systemImage: "exclamationmark.circle")
-                    }.buttonStyle(.link)
-                case .unknown:
-                    Label("Checking reminders", systemImage: "bell")
-                }
+    private func dateHeading(day: Day, now: Date, live: Bool) -> some View {
+        let selection = Binding(
+            get: { chosenDay ?? now },
+            set: { date in
+                animate { chosenDay = Calendar.current.isDate(date, inSameDayAs: now) ? nil : date }
+                showDatePicker = false
             }
-            Spacer()
-            PhoneSetupButton(phone: schedule.phone) { showPhoneSetup = true }
+        )
+        return VStack(alignment: .leading, spacing: 4) {
+            Button { showDatePicker.toggle() } label: {
+                HStack(spacing: 10) {
+                    Text(live ? "Today" : day.start.formatted(.dateTime.weekday(.wide)))
+                        .font(.system(size: 38, weight: .regular))
+                        .tracking(-1.5)
+                        .contentTransition(.opacity)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Palette.muted)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Choose a day")
+            .accessibilityValue(day.start.formatted(date: .complete, time: .omitted))
+            .help("Choose a day")
+            .popover(isPresented: $showDatePicker, arrowEdge: .bottom) {
+                VStack(alignment: .trailing, spacing: 12) {
+                    DatePicker("Plan a day", selection: selection, displayedComponents: .date)
+                        .datePickerStyle(.graphical)
+                        .labelsHidden()
+                        .frame(width: 240)
+                    Button("Back to today") { selection.wrappedValue = now }
+                        .disabled(live)
+                }
+                .padding(12)
+            }
+            Text(day.start.formatted(.dateTime.weekday(.wide).month(.wide).day().year()))
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.muted)
         }
-        .font(.system(size: 12))
-        .foregroundStyle(Palette.muted)
-        .padding(.horizontal, 24)
-        .frame(height: 40)
-        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
-    }
-
-    private func stepDay(_ offset: Int, from date: Date) {
-        animate { chosenDay = Calendar.current.date(byAdding: .day, value: offset, to: date) }
+        .accessibilityAddTraits(.isHeader)
     }
 
     private func quickAdd(day: Day, now: Date) -> some View {
@@ -316,20 +293,42 @@ struct Planner: View {
                 .disabled(taskName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
-            HStack(spacing: 8) {
-                DatePicker("Starts", selection: start, displayedComponents: .hourAndMinute)
-                    .datePickerStyle(.stepperField)
-                    .help("Set the task’s start time")
-                Spacer(minLength: 4)
-                Picker("Duration", selection: $taskMinutes) {
-                    ForEach([5, 10, 15, 20, 25, 30, 45, 60, 90, 120, 180], id: \.self) { minutes in
-                        Text(durationLabel(minutes)).tag(minutes)
+            Button { showTiming.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "clock")
+                    Text("\(start.wrappedValue.clockText)  ·  \(durationLabel(taskMinutes))")
+                        .monospacedDigit()
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(manualStart == nil ? Palette.muted : Palette.green)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Start time and duration")
+            .accessibilityValue("\(start.wrappedValue.clockText), \(durationLabel(taskMinutes))")
+            .help("Change the start time or duration")
+            .popover(isPresented: $showTiming, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 12) {
+                    DatePicker("Starts", selection: start, displayedComponents: .hourAndMinute)
+                        .datePickerStyle(.stepperField)
+                    Picker("Duration", selection: $taskMinutes) {
+                        ForEach([5, 10, 15, 20, 25, 30, 45, 60, 90, 120, 180], id: \.self) { minutes in
+                            Text(durationLabel(minutes)).tag(minutes)
+                        }
+                    }
+                    HStack {
+                        Button("Use next free time") { manualStart = nil }
+                            .disabled(manualStart == nil)
+                        Spacer()
+                        Button("Done") { showTiming = false }
+                            .keyboardShortcut(.defaultAction)
                     }
                 }
-                .pickerStyle(.menu)
-                .fixedSize()
+                .frame(width: 244)
+                .padding(16)
             }
-            .font(.system(size: 12))
             if let quickError {
                 Text(quickError).font(.system(size: 12)).foregroundStyle(.red)
             }
@@ -591,16 +590,43 @@ struct BlockEditor: View {
 }
 
 
-private struct PhoneSetupButton: View {
+private struct PlannerOptions: View {
     @ObservedObject var phone: PhoneCalendar
-    var action: () -> Void
+    let notice: Schedule.Notice
+    let pinned: Bool
+    let togglePin: () -> Void
+    let macReminders: () -> Void
+    let phoneReminders: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Label(phone.connected && phone.error != nil ? "Check phone reminders" : "Phone reminders",
-                  systemImage: phone.error != nil ? "iphone.exclamationmark" : "iphone")
+        Menu {
+            Button(action: togglePin) {
+                Label(pinned ? "Unpin planner window" : "Keep planner on top", systemImage: "pin")
+            }
+            Divider()
+            switch notice {
+            case .ready:
+                Label("Mac reminders on", systemImage: "bell")
+            case .unknown:
+                Text("Checking Mac reminders")
+            case .off, .denied, .failed:
+                Button(action: macReminders) {
+                    Label(notice == .denied ? "Mac reminder settings" : "Enable Mac reminders", systemImage: "bell")
+                }
+            }
+            Button(action: phoneReminders) {
+                Label(phone.connected && phone.error != nil ? "Check phone reminders" : "Phone reminders", systemImage: "iphone")
+            }
+        } label: {
+            Image(systemName: phone.error == nil ? "ellipsis.circle" : "exclamationmark.circle")
+                .font(.system(size: 17, weight: .medium))
+                .frame(width: 30, height: 32)
         }
-        .buttonStyle(DaymarkButton(selected: phone.connected && phone.error == nil))
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Planner options")
+        .help("Window and reminder settings")
     }
 }
 
