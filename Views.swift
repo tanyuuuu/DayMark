@@ -10,8 +10,8 @@ struct Planner: View {
     @State private var showPhoneSetup = false
     @State private var showMacHelp = false
     @State private var showDatePicker = false
-    @State private var showTiming = false
     @State private var taskName = ""
+    @State private var timeText = ""
     @State private var manualStart: Date?
     @State private var taskMinutes = 30
     @State private var quickError: String?
@@ -36,7 +36,7 @@ struct Planner: View {
                 .padding(24)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Palette.paper)
+            .background(Palette.paper.opacity(0.42))
             .sheet(item: $editing) { block in
                 BlockEditor(block: block, schedule: schedule)
             }
@@ -56,6 +56,7 @@ struct Planner: View {
             }
             .onChange(of: day.start) {
                 manualStart = nil
+                timeText = ""
                 quickError = nil
             }
         }
@@ -66,10 +67,6 @@ struct Planner: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(systemName: "clock")
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(Palette.green)
-                .accessibilityHidden(true)
             Text("Daymark").font(.system(size: 18, weight: .semibold))
             Spacer()
             Button {
@@ -95,16 +92,17 @@ struct Planner: View {
 
     private func dialPanel(day: Day, items: [Block], now: Date, live: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Tap the dial to set a start time", systemImage: "cursorarrow")
+            Text("Click the dial to set a time")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Palette.dialMuted)
 
             Spacer(minLength: 0)
 
             DayDial(day: day, blocks: items, now: now, live: live, highlightedBlock: hoveredBlock,
-                    chosenStart: manualStart, draftMinutes: taskMinutes) { date in
+                    chosenStart: timeText.isEmpty ? nil : pickedTime(for: day), draftMinutes: taskMinutes) { date in
                 guard !schedule.loadError else { return }
                 manualStart = date
+                timeText = date.clockText
                 quickError = nil
                 taskFocused = true
             }
@@ -131,7 +129,15 @@ struct Planner: View {
         .padding(20)
         .foregroundStyle(.white)
         .frame(maxHeight: .infinity)
-        .background(Palette.dial, in: RoundedRectangle(cornerRadius: 18))
+        .background {
+            RoundedRectangle(cornerRadius: 22)
+                .fill(.ultraThinMaterial)
+                .environment(\.colorScheme, .dark)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 22).fill(Palette.dial.opacity(0.78))
+                }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.20)))
     }
 
     private func agenda(day: Day, items: [Block], now: Date, live: Bool) -> some View {
@@ -145,10 +151,6 @@ struct Planner: View {
                     .foregroundStyle(.red)
             }
 
-            Text("Tasks")
-                .font(.system(size: 15, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
-
             if items.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "calendar")
@@ -156,10 +158,6 @@ struct Planner: View {
                         .foregroundStyle(Palette.green)
                     Text("No tasks yet")
                         .font(.system(size: 15, weight: .semibold))
-                    Text("Use the task field above to plan your day.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.muted)
-                        .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14))
@@ -213,7 +211,7 @@ struct Planner: View {
             .padding(.horizontal, 12)
             .frame(height: 54)
             .contentShape(Rectangle())
-            .background(active || hoveredBlock == block.id ? Palette.softMint : Palette.surface, in: RoundedRectangle(cornerRadius: 10))
+            .background(active || hoveredBlock == block.id ? Palette.softMint.opacity(0.86) : Palette.surface.opacity(0.62), in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.line))
         }
         .buttonStyle(.plain)
@@ -270,10 +268,6 @@ struct Planner: View {
 
     private func quickAdd(day: Day, now: Date) -> some View {
         let suggested = schedule.suggestedStart(for: day, now: now, minutes: taskMinutes)
-        let start = Binding(
-            get: { manualStart ?? suggested },
-            set: { manualStart = Calendar.current.dateInterval(of: .minute, for: $0)?.start ?? $0 }
-        )
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 TextField("What do you need to do?", text: $taskName)
@@ -293,49 +287,28 @@ struct Planner: View {
                 .disabled(taskName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
-            Button { showTiming.toggle() } label: {
+            HStack(spacing: 12) {
                 HStack(spacing: 6) {
-                    Image(systemName: "clock")
-                    Text("\(start.wrappedValue.clockText)  ·  \(durationLabel(taskMinutes))")
-                        .monospacedDigit()
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                    Text("Start").foregroundStyle(Palette.muted)
+                    StartTimeField(time: $timeText, example: suggested.clockText)
+                        .onSubmit { addTask(day: day) }
                 }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(manualStart == nil ? Palette.muted : Palette.green)
-                .padding(.vertical, 3)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Start time and duration")
-            .accessibilityValue("\(start.wrappedValue.clockText), \(durationLabel(taskMinutes))")
-            .help("Change the start time or duration")
-            .popover(isPresented: $showTiming, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 12) {
-                    DatePicker("Starts", selection: start, displayedComponents: .hourAndMinute)
-                        .datePickerStyle(.stepperField)
-                    Picker("Duration", selection: $taskMinutes) {
-                        ForEach([5, 10, 15, 20, 25, 30, 45, 60, 90, 120, 180], id: \.self) { minutes in
-                            Text(durationLabel(minutes)).tag(minutes)
-                        }
-                    }
-                    HStack {
-                        Button("Use next free time") { manualStart = nil }
-                            .disabled(manualStart == nil)
-                        Spacer()
-                        Button("Done") { showTiming = false }
-                            .keyboardShortcut(.defaultAction)
+                Picker("Length", selection: $taskMinutes) {
+                    ForEach([5, 10, 15, 20, 25, 30, 45, 60, 90, 120, 180], id: \.self) { minutes in
+                        Text(durationLabel(minutes)).tag(minutes)
                     }
                 }
-                .frame(width: 244)
-                .padding(16)
+                .fixedSize()
+                Spacer(minLength: 0)
             }
+            .font(.system(size: 12))
             if let quickError {
                 Text(quickError).font(.system(size: 12)).foregroundStyle(.red)
             }
         }
         .padding(12)
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.line))
+        .background(Palette.surface.opacity(0.68), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.68)))
         .disabled(schedule.loadError)
     }
 
@@ -343,16 +316,28 @@ struct Planner: View {
         let title = taskName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
         let now = previewTime ?? .now
-        let start = manualStart ?? schedule.suggestedStart(for: day, now: now, minutes: taskMinutes)
+        let start = timeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? schedule.suggestedStart(for: day, now: now, minutes: taskMinutes)
+            : pickedTime(for: day)
+        guard let start else {
+            quickError = "Enter a time like 9am or 18:30."
+            return
+        }
         do {
             try schedule.save(Block(title: title, start: start, minutes: taskMinutes))
             taskName = ""
+            timeText = ""
             manualStart = nil
             quickError = nil
             taskFocused = true
         } catch {
             quickError = error.localizedDescription
         }
+    }
+
+    private func pickedTime(for day: Day) -> Date? {
+        if let manualStart, manualStart.clockText == timeText { return manualStart }
+        return day.time(from: timeText)
     }
 
     private func animate(_ changes: () -> Void) {
@@ -413,7 +398,7 @@ struct CompactPlanner: View {
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(.white)
-            .background(Palette.dial)
+            .background(Palette.dial.opacity(0.74))
         }
         .preferredColorScheme(.dark)
     }
@@ -463,7 +448,7 @@ struct DaymarkButton: ButtonStyle {
             .foregroundStyle(primary ? .white : Palette.ink)
             .padding(.horizontal, 10)
             .frame(height: 32)
-            .background(primary ? Palette.green : selected ? Palette.softMint : Palette.surface, in: RoundedRectangle(cornerRadius: 8))
+            .background(primary ? Palette.green : selected ? Palette.softMint.opacity(0.86) : Palette.surface.opacity(0.62), in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(primary ? .clear : Palette.line))
             .opacity(isEnabled ? 1 : 0.52)
             .overlay {
@@ -474,10 +459,25 @@ struct DaymarkButton: ButtonStyle {
     }
 }
 
+private struct StartTimeField: View {
+    @Binding var time: String
+    var example = "9am"
+
+    var body: some View {
+        TextField("Start time", text: $time, prompt: Text(example).foregroundStyle(Palette.muted))
+            .textFieldStyle(.roundedBorder)
+            .monospacedDigit()
+            .frame(width: 78)
+            .accessibilityHint("Type a time like 9 AM or 18:30.")
+            .help("Type a time like 9am or 18:30")
+    }
+}
+
 struct BlockEditor: View {
     let schedule: Schedule
     @State private var block: Block
     @State private var minutes: String
+    @State private var time: String
     @State private var error: String?
     @State private var confirmDelete = false
     @FocusState private var nameFocused: Bool
@@ -487,6 +487,7 @@ struct BlockEditor: View {
         self.schedule = schedule
         _block = State(initialValue: block)
         _minutes = State(initialValue: String(block.minutes))
+        _time = State(initialValue: block.start.clockText)
     }
 
     private var editing: Bool { schedule.blocks.contains { $0.id == block.id } }
@@ -509,37 +510,24 @@ struct BlockEditor: View {
                     .accessibilityLabel("Task")
             }
 
-            HStack(spacing: 10) {
-                DatePicker("Starts", selection: $block.start, displayedComponents: [.date, .hourAndMinute])
-                    .accessibilityLabel("Start date and time")
-                Spacer(minLength: 0)
-            }
-            HStack(spacing: 6) {
-                Text("Duration").font(.system(size: 12, weight: .medium))
-                TextField("Minutes", text: $minutes)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 50)
-                    .monospacedDigit()
-                    .accessibilityLabel("Duration in minutes")
-                Text("min")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.muted)
-                    .padding(.trailing, 4)
-                ForEach([15, 30, 60, 90], id: \.self) { value in
-                    Button(durationLabel(value)) { minutes = String(value) }
-                        .buttonStyle(DaymarkButton(selected: minutes == String(value)))
+            HStack(spacing: 12) {
+                DatePicker("Date", selection: $block.start, displayedComponents: .date)
+                HStack(spacing: 6) {
+                    Text("Start")
+                    StartTimeField(time: $time)
+                }
+                HStack(spacing: 6) {
+                    Text("Length")
+                    TextField("Minutes", text: $minutes)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 50)
+                        .monospacedDigit()
+                        .accessibilityLabel("Duration in minutes")
+                    Text("min").foregroundStyle(Palette.muted)
                 }
             }
+            .font(.system(size: 12))
             Toggle("Remind me at the start", isOn: $block.reminder)
-            if block.reminder && block.start <= .now {
-                Text("Reminders are sent for future start times.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.muted)
-            } else if block.reminder && schedule.notice != .ready {
-                Text("Enable macOS reminders in the planner to receive alerts.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.muted)
-            }
             if let error {
                 Text(error).font(.system(size: 12)).foregroundStyle(.red)
             }
@@ -578,7 +566,13 @@ struct BlockEditor: View {
     private func save() {
         guard valid, let duration = Int(minutes) else { return }
         block.title = block.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        block.start = Calendar.current.dateInterval(of: .minute, for: block.start)?.start ?? block.start
+        if time != block.start.clockText {
+            guard let start = Day(block.start).time(from: time) else {
+                error = "Enter a time like 9am or 18:30."
+                return
+            }
+            block.start = start
+        }
         block.minutes = duration
         do {
             try schedule.save(block)

@@ -4,7 +4,7 @@ Daymark is a native macOS timetable with a live 24-hour dial and a floating coun
 
 ## Plan your day
 
-Type a task in the main window or press **Command-N** to focus the task field. Daymark suggests the next free start time and a 30-minute duration. Tap the 24-hour dial to pick a start time, or click the time and duration beneath the task field for precise settings. Press **Return** or click **Add task**. Click a task to edit it and click the day heading to plan another date.
+Type a task in the main window or press **Command-N** to focus the task field. Daymark suggests the next free start time and a 30-minute duration. Type a start time like `9am` or `18:30` directly into **Start**, or click the clock ring. Use **Length** to change the duration. Press **Return** or click **Add task**. Click a task to edit it and click the day heading to plan another date.
 
 Choose **Mini window** to keep the current or next task visible while you work. Find Mac reminders, phone reminders, and window pinning in the **…** menu. The menu bar clock brings Daymark back if you close its window.
 

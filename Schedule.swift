@@ -25,6 +25,24 @@ struct Day {
         end = calendar.date(byAdding: .day, value: 1, to: start)!
     }
 
+    func time(from input: String, calendar: Calendar = .current) -> Date? {
+        guard let parts = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased().wholeMatch(of: #/([0-9]{1,2})(?::([0-9]{2}))?\s*(am|pm)?/#),
+              var hour = Int(parts.1) else { return nil }
+        let minute = parts.2.flatMap { Int($0) } ?? 0
+        guard minute < 60 else { return nil }
+        if let period = parts.3 {
+            guard (1...12).contains(hour) else { return nil }
+            hour = hour % 12 + (period == "pm" ? 12 : 0)
+        }
+        guard hour < 24,
+              let date = calendar.nextDate(after: start.addingTimeInterval(-1),
+                  matching: DateComponents(hour: hour, minute: minute, second: 0),
+                  matchingPolicy: .strict),
+              date < end else { return nil }
+        return date
+    }
+
     func fraction(_ date: Date) -> Double {
         min(1, max(0, date.timeIntervalSince(start) / end.timeIntervalSince(start)))
     }

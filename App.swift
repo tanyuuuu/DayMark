@@ -28,6 +28,8 @@ final class DaymarkWindow: ObservableObject {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.tabbingMode = .disallowed
         window.standardWindowButton(.zoomButton)?.isHidden = true
         window.center()
@@ -102,16 +104,31 @@ final class DaymarkWindow: ObservableObject {
             window.contentMinSize = NSSize(width: 348, height: 150)
             window.contentMaxSize = window.contentMinSize
             window.appearance = NSAppearance(named: .darkAqua)
-            window.backgroundColor = NSColor(Palette.dial)
-            window.contentView = NSHostingView(rootView: CompactPlanner(schedule: schedule, window: self, previewTime: previewTime))
+            installGlass(CompactPlanner(schedule: schedule, window: self, previewTime: previewTime), material: .popover)
         } else {
             window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             window.contentMinSize = NSSize(width: 790, height: 500)
             window.appearance = NSAppearance(named: .aqua)
-            window.backgroundColor = NSColor(Palette.paper)
-            window.contentView = NSHostingView(rootView: Planner(schedule: schedule, window: self, previewTime: previewTime))
+            installGlass(Planner(schedule: schedule, window: self, previewTime: previewTime), material: .sidebar)
         }
         updateLevel()
+    }
+
+    private func installGlass<Content: View>(_ content: Content, material: NSVisualEffectView.Material) {
+        let glass = NSVisualEffectView()
+        glass.material = material
+        glass.blendingMode = .behindWindow
+        glass.state = .active
+        let hosting = NSHostingView(rootView: content)
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        glass.addSubview(hosting)
+        NSLayoutConstraint.activate([
+            hosting.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            hosting.topAnchor.constraint(equalTo: glass.topAnchor),
+            hosting.bottomAnchor.constraint(equalTo: glass.bottomAnchor)
+        ])
+        window.contentView = glass
     }
 
     private func updateLevel() {
@@ -187,7 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         let menu = NSMenu()
         menu.addItem(withTitle: "Daymark", action: nil, keyEquivalent: "")
-        menu.items[0].submenu = actions(standard: true)
+        menu.items[0].submenu = actions()
         let edit = menu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "")
         let editing = NSMenu(title: "Edit")
         for (title, selector, key) in [
@@ -203,7 +220,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "clock", accessibilityDescription: "Daymark")
         item.button?.toolTip = "Daymark"
-        item.menu = actions(standard: false)
+        item.button?.target = self
+        item.button?.action = #selector(show)
         statusItem = item
 
         daymark.show()
@@ -218,22 +236,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    private func actions(standard: Bool) -> NSMenu {
+    private func actions() -> NSMenu {
         let menu = NSMenu()
         for (title, action, key) in [
             ("Show Daymark", #selector(show), "1"),
             ("Toggle compact mode", #selector(toggleCompact), "2"),
             ("New task", #selector(newBlock), "n")
         ] {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: standard ? key : "")
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
             item.target = self
         }
-        if standard {
-            let close = menu.addItem(withTitle: "Close window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-            close.target = nil
-        }
+        let close = menu.addItem(withTitle: "Close window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        close.target = nil
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Daymark", action: #selector(NSApplication.terminate(_:)), keyEquivalent: standard ? "q" : "")
+        menu.addItem(withTitle: "Quit Daymark", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return menu
     }
 

@@ -124,7 +124,7 @@ struct DayDial: View {
         .onChange(of: day.start) { hoveredStart = nil }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(live ? "24-hour dial, local time \(now.clockText)" : "24-hour dial, \(durationLabel(day.scheduledMinutes(blocks))) planned")
-        .accessibilityHint("To choose a start time with the keyboard, use Start time and duration.")
+        .accessibilityHint("To choose a start time with the keyboard, use the Start field.")
     }
 }
 
