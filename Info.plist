@@ -8,9 +8,11 @@
     <key>CFBundleIdentifier</key><string>com.daymark.timetable</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>Daymark</string>
-    <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>1.1</string>
+    <key>CFBundleVersion</key><string>2</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>Daymark mirrors scheduled tasks to your chosen calendar and keeps their start-time alerts up to date for your phone.</string>
+    <key>NSCalendarsUsageDescription</key><string>Daymark mirrors scheduled tasks to your chosen calendar so you can receive start-time alerts on your phone.</string>
 </dict>
 </plist>

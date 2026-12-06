@@ -1,3 +1,4 @@
+import EventKit
 import Foundation
 
 enum SelfCheck {
@@ -26,6 +27,22 @@ enum SelfCheck {
         try file.write([overnight, next])
         let recovered = try file.load()
         precondition(recovered == [overnight, next])
+        let alarm = PhoneCalendar.startAlarm()
+        precondition(alarm.type == .display && alarm.relativeOffset == 0 && alarm.absoluteDate == nil)
+        let phoneNow = overnight.start.addingTimeInterval(-60)
+        precondition(PhoneCalendarState.upcoming(recovered, now: phoneNow) == [next])
+        precondition(PhoneCalendarState.upcoming(recovered, now: next.start).isEmpty)
+        let journal = PhoneCalendarState(calendarID: "fixture", dates: [next.start, overnight.start])
+        let encoded = try JSONEncoder().encode(journal)
+        let decoded = try JSONDecoder().decode(PhoneCalendarState.self, from: encoded)
+        precondition(decoded.calendarID == journal.calendarID && decoded.dates == journal.dates)
+
+        let today = Day(.now)
+        let morning = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: today.start)!
+        let fixture = Block(title: "First task", start: morning.addingTimeInterval(5 * 60), minutes: 25)
+        let morningPlan = Schedule(preview: [fixture])
+        let result = morningPlan.suggestedStart(for: today, now: morning, minutes: 30)
+        precondition(result == fixture.end)
         let schedule = Schedule(preview: recovered)
         do {
             try schedule.save(Block(title: "Clash", start: evening.addingTimeInterval(60), minutes: 5))

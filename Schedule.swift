@@ -91,6 +91,7 @@ final class Schedule: ObservableObject {
     @Published private(set) var blocks: [Block] = []
     @Published private(set) var notice: Notice = .unknown
     @Published private(set) var loadError = false
+    let phone: PhoneCalendar
     private let file: ScheduleFile?
     private let center: UNUserNotificationCenter?
     private var refreshNeeded = false
@@ -100,15 +101,35 @@ final class Schedule: ObservableObject {
 
     init(file: ScheduleFile = .standard) {
         self.file = file
+        phone = PhoneCalendar(file: file.url.deletingLastPathComponent().appending(path: "PhoneCalendar.json"))
         center = .current()
         do { blocks = try file.load() } catch { loadError = true }
     }
 
     init(preview: [Block]) {
         file = nil
+        phone = PhoneCalendar(file: nil)
         center = nil
         blocks = preview
         notice = .ready
+    }
+
+    func suggestedStart(for day: Day, now: Date, minutes: Int) -> Date {
+        let calendar = Calendar.current
+        let start: Date
+        if day.start <= now && now < day.end {
+            let minute = calendar.dateInterval(of: .minute, for: now)?.start ?? now
+            let rounded = minute.addingTimeInterval(Double(5 - calendar.component(.minute, from: minute) % 5) * 60)
+            start = rounded < day.end ? rounded : minute
+        } else {
+            start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day.start) ?? day.start
+        }
+        var available = start
+        for block in blocks where block.end > start {
+            if block.start.timeIntervalSince(available) >= Double(minutes) * 60 { break }
+            available = max(available, block.end)
+        }
+        return available < day.end ? available : start
     }
 
     func save(_ block: Block) throws {
@@ -128,6 +149,7 @@ final class Schedule: ObservableObject {
         try file?.write(sorted)
         blocks = sorted
         refreshReminders()
+        refreshPhoneCalendar()
     }
 
     enum EditError: LocalizedError {
@@ -149,6 +171,10 @@ final class Schedule: ObservableObject {
         } catch {
             notice = .failed
         }
+    }
+
+    func refreshPhoneCalendar() {
+        if !loadError { phone.sync(blocks) }
     }
 
     func refreshReminders() {

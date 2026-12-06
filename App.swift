@@ -171,7 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     self.capture("compact", in: captureDirectory)
                     self.daymark.newBlock()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                        self.capture("editor", in: captureDirectory)
+                        self.capture("quick-add", in: captureDirectory)
                         exit(self.captureFailed ? 1 : 0)
                     }
                 }
@@ -183,6 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         daymark = DaymarkWindow(schedule: schedule)
         UNUserNotificationCenter.current().delegate = self
         schedule.refreshReminders()
+        schedule.refreshPhoneCalendar()
 
         let menu = NSMenu()
         menu.addItem(withTitle: "Daymark", action: nil, keyEquivalent: "")
@@ -222,7 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         for (title, action, key) in [
             ("Show Daymark", #selector(show), "1"),
             ("Toggle compact mode", #selector(toggleCompact), "2"),
-            ("New block", #selector(newBlock), "n")
+            ("New task", #selector(newBlock), "n")
         ] {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: standard ? key : "")
             item.target = self
@@ -242,6 +243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidBecomeActive(_ notification: Notification) {
         schedule?.refreshReminders()
+        schedule?.refreshPhoneCalendar()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

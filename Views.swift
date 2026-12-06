@@ -7,6 +7,12 @@ struct Planner: View {
     @State private var chosenDay: Date?
     @State private var hoveredBlock: UUID?
     @State private var editing: Block?
+    @State private var showPhoneSetup = false
+    @State private var taskName = ""
+    @State private var manualStart: Date?
+    @State private var taskMinutes = 30
+    @State private var quickError: String?
+    @FocusState private var taskFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -32,11 +38,18 @@ struct Planner: View {
             .sheet(item: $editing) { block in
                 BlockEditor(block: block, schedule: schedule)
             }
+            .sheet(isPresented: $showPhoneSetup) {
+                PhoneSetup(phone: schedule.phone, schedule: schedule)
+            }
             .onChange(of: window.newBlockRequest) {
-                if window.takeNewBlockRequest() { newBlock(day: day, now: now) }
+                if window.takeNewBlockRequest() { taskFocused = true }
             }
             .onAppear {
-                if window.takeNewBlockRequest() { newBlock(day: day, now: now) }
+                if window.takeNewBlockRequest() { taskFocused = true }
+            }
+            .onChange(of: day.start) {
+                manualStart = nil
+                quickError = nil
             }
         }
         .foregroundStyle(Palette.ink)
@@ -144,11 +157,13 @@ struct Planner: View {
                 .accessibilityLabel("Next day")
             }
 
-            HStack(spacing: 10) {
-                Text("Schedule")
-                    .font(.system(size: 16, weight: .semibold))
+            quickAdd(day: day, now: now)
+
+            HStack(spacing: 8) {
+                Text("Your tasks")
+                    .font(.system(size: 15, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text("\(items.count) \(items.count == 1 ? "block" : "blocks")")
+                Text("\(items.count)")
                     .font(.system(size: 12))
                     .monospacedDigit()
                     .foregroundStyle(Palette.muted)
@@ -157,11 +172,6 @@ struct Planner: View {
                     Button("Today") { animate { chosenDay = nil } }
                         .buttonStyle(DaymarkButton())
                 }
-                Button { newBlock(day: day, now: now) } label: {
-                    Label("Add block", systemImage: "plus")
-                }
-                .buttonStyle(DaymarkButton(primary: true))
-                .disabled(schedule.loadError)
             }
 
             if items.isEmpty {
@@ -169,9 +179,9 @@ struct Planner: View {
                     Image(systemName: "calendar")
                         .font(.system(size: 23, weight: .light))
                         .foregroundStyle(Palette.green)
-                    Text("Nothing scheduled")
+                    Text("No tasks yet")
                         .font(.system(size: 15, weight: .semibold))
-                    Text("Add a task and give it a start time and duration.")
+                    Text("Use the task field above to plan your day.")
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.muted)
                         .multilineTextAlignment(.center)
@@ -224,7 +234,7 @@ struct Planner: View {
                         .foregroundStyle(Palette.muted)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: block.reminder ? "bell" : "bell.slash")
+                Image(systemName: "pencil")
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.muted)
                     .accessibilityHidden(true)
@@ -239,7 +249,7 @@ struct Planner: View {
         .focusEffectDisabled(false)
         .onHover { over in animate { hoveredBlock = over ? block.id : nil } }
         .accessibilityLabel("\(block.title), \(timing), \(durationLabel(block.minutes))")
-        .accessibilityHint("Edit block")
+        .accessibilityHint("Edit task")
         .help("Edit \(block.title)")
         .disabled(schedule.loadError)
     }
@@ -268,9 +278,7 @@ struct Planner: View {
                 }
             }
             Spacer()
-            Text("⌘N").font(.system(size: 11, design: .monospaced))
-                .accessibilityHidden(true)
-            Text("New block")
+            PhoneSetupButton(phone: schedule.phone) { showPhoneSetup = true }
         }
         .font(.system(size: 12))
         .foregroundStyle(Palette.muted)
@@ -283,23 +291,69 @@ struct Planner: View {
         animate { chosenDay = Calendar.current.date(byAdding: .day, value: offset, to: date) }
     }
 
-    private func newBlock(day: Day, now: Date) {
-        guard !schedule.loadError else { return }
-        let calendar = Calendar.current
-        let start: Date
-        if day.start <= now && now < day.end {
-            let minute = calendar.dateInterval(of: .minute, for: now)?.start ?? now
-            let rounded = minute.addingTimeInterval(Double(5 - calendar.component(.minute, from: minute) % 5) * 60)
-            start = rounded < day.end ? rounded : minute
-        } else {
-            start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day.start) ?? day.start
+    private func quickAdd(day: Day, now: Date) -> some View {
+        let suggested = schedule.suggestedStart(for: day, now: now, minutes: taskMinutes)
+        let start = Binding(
+            get: { manualStart ?? suggested },
+            set: { manualStart = Calendar.current.dateInterval(of: .minute, for: $0)?.start ?? $0 }
+        )
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                TextField("What do you need to do?", text: $taskName)
+                    .font(.system(size: 14))
+                    .textFieldStyle(.plain)
+                    .focused($taskFocused)
+                    .accessibilityLabel("Task name")
+                    .onSubmit { addTask(day: day) }
+                    .padding(.horizontal, 10)
+                    .frame(height: 34)
+                    .background(Palette.paper, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(taskFocused ? Palette.green : Palette.line))
+                Button { addTask(day: day) } label: {
+                    Label("Add task", systemImage: "plus")
+                }
+                .buttonStyle(DaymarkButton(primary: true))
+                .disabled(taskName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            HStack(spacing: 8) {
+                DatePicker("Starts", selection: start, displayedComponents: .hourAndMinute)
+                    .datePickerStyle(.stepperField)
+                    .help("Set the task’s start time")
+                Spacer(minLength: 4)
+                Picker("Duration", selection: $taskMinutes) {
+                    ForEach([5, 10, 15, 20, 25, 30, 45, 60, 90, 120, 180], id: \.self) { minutes in
+                        Text(durationLabel(minutes)).tag(minutes)
+                    }
+                }
+                .pickerStyle(.menu)
+                .fixedSize()
+            }
+            .font(.system(size: 12))
+            if let quickError {
+                Text(quickError).font(.system(size: 12)).foregroundStyle(.red)
+            }
         }
-        var available = start
-        for block in schedule.blocks where block.end > start {
-            if block.start.timeIntervalSince(available) >= 30 * 60 { break }
-            available = max(available, block.end)
+        .padding(12)
+        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.line))
+        .disabled(schedule.loadError)
+    }
+
+    private func addTask(day: Day) {
+        let title = taskName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        let now = previewTime ?? .now
+        let start = manualStart ?? schedule.suggestedStart(for: day, now: now, minutes: taskMinutes)
+        do {
+            try schedule.save(Block(title: title, start: start, minutes: taskMinutes))
+            taskName = ""
+            manualStart = nil
+            quickError = nil
+            taskFocused = true
+        } catch {
+            quickError = error.localizedDescription
         }
-        editing = Block(title: "", start: available < day.end ? available : start, minutes: 30)
     }
 
     private func animate(_ changes: () -> Void) {
@@ -400,6 +454,7 @@ private struct MomentLine: View {
 }
 
 struct DaymarkButton: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     var primary = false
     var selected = false
 
@@ -411,6 +466,7 @@ struct DaymarkButton: ButtonStyle {
             .frame(height: 32)
             .background(primary ? Palette.green : selected ? Palette.softMint : Palette.surface, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(primary ? .clear : Palette.line))
+            .opacity(isEnabled ? 1 : 0.52)
             .overlay {
                 if configuration.isPressed {
                     RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.09))
@@ -442,7 +498,7 @@ struct BlockEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(editing ? "Edit block" : "New block")
+            Text(editing ? "Edit task" : "New task")
                 .font(.system(size: 27, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 6) {
@@ -496,7 +552,7 @@ struct BlockEditor: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(editing ? "Save changes" : "Add block") { save() }
+                Button(editing ? "Save changes" : "Add task") { save() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!valid)
@@ -507,7 +563,7 @@ struct BlockEditor: View {
         .background(Palette.paper)
         .tint(Palette.green)
         .onAppear { nameFocused = true }
-        .alert("Delete this block?", isPresented: $confirmDelete) {
+        .alert("Delete this task?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) {
                 do {
                     try schedule.delete(block.id)
@@ -530,6 +586,103 @@ struct BlockEditor: View {
             dismiss()
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+}
+
+
+private struct PhoneSetupButton: View {
+    @ObservedObject var phone: PhoneCalendar
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(phone.connected && phone.error != nil ? "Check phone reminders" : "Phone reminders",
+                  systemImage: phone.error != nil ? "iphone.exclamationmark" : "iphone")
+        }
+        .buttonStyle(DaymarkButton(selected: phone.connected && phone.error == nil))
+    }
+}
+
+private struct PhoneSetup: View {
+    @ObservedObject var phone: PhoneCalendar
+    @ObservedObject var schedule: Schedule
+    @State private var chosen = ""
+    @State private var confirmDisconnect = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Android reminders")
+                .font(.system(size: 26, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text("Daymark adds tasks with reminders to a Google calendar you choose. Google Calendar sends the alert on your Android phone.")
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(Palette.muted)
+            if phone.connected {
+                Label("Calendar connected", systemImage: "checkmark.circle")
+                    .foregroundStyle(Palette.green)
+                Text("Open Google Calendar on your phone with the same account and allow notifications.")
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Add your Google account to macOS Calendar first. Use the same account on Android and allow Google Calendar notifications.")
+                    .fixedSize(horizontal: false, vertical: true)
+                if phone.authorized {
+                    if phone.choices.isEmpty {
+                        Text("No writable online calendars found. Enable Calendars for your Google account, then refresh.")
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Picker("Google calendar", selection: $chosen) {
+                            Text("Choose your Google calendar").tag("")
+                            ForEach(phone.choices) { Text($0.label).tag($0.id) }
+                        }
+                    }
+                }
+            }
+            if let error = phone.error {
+                Text(error).font(.system(size: 12)).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 8) {
+                if phone.connected {
+                    Button("Disconnect", role: .destructive) { confirmDisconnect = true }
+                } else {
+                    Button("Setup guide") {
+                        openURL(URL(string: "https://support.google.com/calendar/answer/99358")!)
+                    }
+                    .buttonStyle(.link)
+                }
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                if phone.connected && phone.error != nil {
+                    Button("Retry") { schedule.refreshPhoneCalendar() }
+                        .buttonStyle(.borderedProminent)
+                } else if !phone.connected && !phone.authorized {
+                    Button("Allow calendar access") { Task { await phone.requestAccess() } }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(phone.working)
+                } else if !phone.connected && phone.choices.isEmpty {
+                    Button("Refresh") { phone.loadChoices() }
+                        .buttonStyle(.borderedProminent)
+                } else if !phone.connected {
+                    Button("Connect") { phone.connect(chosen, blocks: schedule.loadError ? [] : schedule.blocks) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(chosen.isEmpty || schedule.loadError)
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 475)
+        .background(Palette.paper)
+        .tint(Palette.green)
+        .onAppear { phone.loadChoices() }
+        .alert("Disconnect phone reminders?", isPresented: $confirmDisconnect) {
+            Button("Disconnect", role: .destructive) { phone.disconnect() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Daymark will remove the upcoming events it added to this calendar.")
         }
     }
 }

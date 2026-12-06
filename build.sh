@@ -10,7 +10,7 @@ app="$stage/Daymark.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp -X Info.plist "$app/Contents/Info.plist"
 xcrun swiftc -module-cache-path "$destination/.module-cache" -O -target "$(uname -m)-apple-macosx14.0" \
-    App.swift Dial.swift Schedule.swift SelfCheck.swift Views.swift \
+    App.swift Dial.swift PhoneCalendar.swift Schedule.swift SelfCheck.swift Views.swift \
     -o "$app/Contents/MacOS/Daymark"
 cp -X Daymark.icns "$app/Contents/Resources/Daymark.icns"
 codesign --force --sign - "$app"
