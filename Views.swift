@@ -1,0 +1,535 @@
+import SwiftUI
+
+struct Planner: View {
+    @ObservedObject var schedule: Schedule
+    @ObservedObject var window: DaymarkWindow
+    let previewTime: Date?
+    @State private var chosenDay: Date?
+    @State private var hoveredBlock: UUID?
+    @State private var editing: Block?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let now = previewTime ?? context.date
+            let day = Day(chosenDay ?? now)
+            let items = day.blocks(in: schedule.blocks)
+            let live = day.start <= now && now < day.end
+            VStack(spacing: 0) {
+                header
+                Rectangle().fill(Palette.line).frame(height: 1)
+                HStack(alignment: .top, spacing: 28) {
+                    dialPanel(day: day, items: items, now: now, live: live)
+                        .frame(minWidth: 306, idealWidth: 368, maxWidth: 420)
+                    agenda(day: day, items: items, now: now, live: live)
+                        .frame(minWidth: 352, maxWidth: .infinity)
+                }
+                .padding(24)
+                footer
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.paper)
+            .sheet(item: $editing) { block in
+                BlockEditor(block: block, schedule: schedule)
+            }
+            .onChange(of: window.newBlockRequest) {
+                if window.takeNewBlockRequest() { newBlock(day: day, now: now) }
+            }
+            .onAppear {
+                if window.takeNewBlockRequest() { newBlock(day: day, now: now) }
+            }
+        }
+        .foregroundStyle(Palette.ink)
+        .tint(Palette.green)
+        .preferredColorScheme(.light)
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "clock")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(Palette.green)
+                .accessibilityHidden(true)
+            Text("Daymark").font(.system(size: 18, weight: .semibold))
+            Spacer()
+            Button {
+                window.setPinned(!window.pinned)
+            } label: {
+                Label(window.pinned ? "Pinned" : "Keep on top", systemImage: window.pinned ? "pin.fill" : "pin")
+            }
+            .buttonStyle(DaymarkButton(selected: window.pinned))
+            .help(window.pinned ? "Let other windows cover Daymark" : "Keep Daymark above other windows")
+            Button {
+                window.setCompact(true)
+            } label: {
+                Label("Compact", systemImage: "rectangle.inset.filled")
+            }
+            .buttonStyle(DaymarkButton())
+            .help("Switch to the always-on-top mini timetable")
+        }
+        .padding(.horizontal, 24)
+        .frame(height: 56)
+    }
+
+    private func dialPanel(day: Day, items: [Block], now: Date, live: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("24-hour dial", systemImage: "circle.dashed")
+                    .font(.system(size: 13, weight: .medium))
+                Spacer()
+                if live {
+                    Circle().fill(Palette.mint).frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                    Text("Live")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.dialMuted)
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            DayDial(day: day, blocks: items, now: now, live: live, selected: hoveredBlock)
+                .frame(maxWidth: 328)
+                .frame(maxWidth: .infinity)
+                .layoutPriority(1)
+
+            Spacer(minLength: 0)
+
+            Rectangle().fill(.white.opacity(0.13)).frame(height: 1)
+            if live {
+                let moment = CurrentMoment(items, now: now)
+                MomentLine(moment: moment)
+            } else {
+                HStack {
+                    Text("Scheduled time").foregroundStyle(Palette.dialMuted)
+                    Spacer()
+                    Text(durationLabel(day.scheduledMinutes(items))).monospacedDigit()
+                }
+                .font(.system(size: 13, weight: .medium))
+                .frame(height: 40)
+            }
+        }
+        .padding(20)
+        .foregroundStyle(.white)
+        .frame(maxHeight: .infinity)
+        .background(Palette.dial, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func agenda(day: Day, items: [Block], now: Date, live: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(live ? "Today" : day.start.formatted(.dateTime.weekday(.wide)))
+                        .font(.system(size: 38, weight: .regular))
+                        .tracking(-1.5)
+                        .contentTransition(.opacity)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(day.start.formatted(.dateTime.weekday(.wide).month(.wide).day().year()))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.muted)
+                }
+                .lineLimit(1)
+                Spacer()
+                Button { stepDay(-1, from: day.start) } label: {
+                    Image(systemName: "chevron.left").frame(width: 14)
+                }
+                .buttonStyle(DaymarkButton())
+                .help("Previous day")
+                .accessibilityLabel("Previous day")
+                Button { stepDay(1, from: day.start) } label: {
+                    Image(systemName: "chevron.right").frame(width: 14)
+                }
+                .buttonStyle(DaymarkButton())
+                .help("Next day")
+                .accessibilityLabel("Next day")
+            }
+
+            HStack(spacing: 10) {
+                Text("Schedule")
+                    .font(.system(size: 16, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text("\(items.count) \(items.count == 1 ? "block" : "blocks")")
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.muted)
+                Spacer()
+                if !live {
+                    Button("Today") { animate { chosenDay = nil } }
+                        .buttonStyle(DaymarkButton())
+                }
+                Button { newBlock(day: day, now: now) } label: {
+                    Label("Add block", systemImage: "plus")
+                }
+                .buttonStyle(DaymarkButton(primary: true))
+                .disabled(schedule.loadError)
+            }
+
+            if items.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 23, weight: .light))
+                        .foregroundStyle(Palette.green)
+                    Text("Nothing scheduled")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("Add a task and give it a start time and duration.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.muted)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.line))
+            } else {
+                ScrollView {
+                    VStack(spacing: 6) {
+                        ForEach(items) { block in
+                            blockRow(block, now: now, live: live)
+                                .transition(.opacity.combined(with: .offset(y: 5)))
+                        }
+                    }
+                    .padding(2)
+                }
+                .defaultScrollAnchor(.top)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: items)
+            }
+        }
+        .padding(.top, 4)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private func blockRow(_ block: Block, now: Date, live: Bool) -> some View {
+        let active = live && block.start <= now && now < block.end
+        let timing = "\(block.start.clockText)–\(block.end.clockText)"
+        return Button {
+            editing = block
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(block.start.clockText)
+                        .font(.system(size: 14, weight: .medium, design: .monospaced))
+                    Text(block.end.clockText)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Palette.muted)
+                }
+                .frame(width: 54, alignment: .leading)
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(active ? Palette.green : Palette.line)
+                    .frame(width: 2, height: 28)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(block.title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+                    Text(active ? "In progress" : durationLabel(block.minutes))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.muted)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: block.reminder ? "bell" : "bell.slash")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 54)
+            .contentShape(Rectangle())
+            .background(active || hoveredBlock == block.id ? Palette.softMint : Palette.surface, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.line))
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled(false)
+        .onHover { over in animate { hoveredBlock = over ? block.id : nil } }
+        .accessibilityLabel("\(block.title), \(timing), \(durationLabel(block.minutes))")
+        .accessibilityHint("Edit block")
+        .help("Edit \(block.title)")
+        .disabled(schedule.loadError)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            if schedule.loadError {
+                Label("Couldn’t read your saved schedule", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+            } else {
+                switch schedule.notice {
+                case .ready:
+                    Label("Reminders on", systemImage: "bell")
+                case .off:
+                    Button { Task { await schedule.enableReminders() } } label: {
+                        Label("Enable reminders", systemImage: "bell")
+                    }.buttonStyle(.link)
+                case .denied:
+                    Label("Allow Daymark in System Settings › Notifications", systemImage: "bell.slash")
+                case .failed:
+                    Button { Task { await schedule.enableReminders() } } label: {
+                        Label("Retry reminders", systemImage: "exclamationmark.circle")
+                    }.buttonStyle(.link)
+                case .unknown:
+                    Label("Checking reminders", systemImage: "bell")
+                }
+            }
+            Spacer()
+            Text("⌘N").font(.system(size: 11, design: .monospaced))
+                .accessibilityHidden(true)
+            Text("New block")
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(Palette.muted)
+        .padding(.horizontal, 24)
+        .frame(height: 40)
+        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
+    }
+
+    private func stepDay(_ offset: Int, from date: Date) {
+        animate { chosenDay = Calendar.current.date(byAdding: .day, value: offset, to: date) }
+    }
+
+    private func newBlock(day: Day, now: Date) {
+        guard !schedule.loadError else { return }
+        let calendar = Calendar.current
+        let start: Date
+        if day.start <= now && now < day.end {
+            let minute = calendar.dateInterval(of: .minute, for: now)?.start ?? now
+            let rounded = minute.addingTimeInterval(Double(5 - calendar.component(.minute, from: minute) % 5) * 60)
+            start = rounded < day.end ? rounded : minute
+        } else {
+            start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day.start) ?? day.start
+        }
+        var available = start
+        for block in schedule.blocks where block.end > start {
+            if block.start.timeIntervalSince(available) >= 30 * 60 { break }
+            available = max(available, block.end)
+        }
+        editing = Block(title: "", start: available < day.end ? available : start, minutes: 30)
+    }
+
+    private func animate(_ changes: () -> Void) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2), changes)
+    }
+}
+
+struct CompactPlanner: View {
+    @ObservedObject var schedule: Schedule
+    @ObservedObject var window: DaymarkWindow
+    let previewTime: Date?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let now = previewTime ?? context.date
+            let day = Day(now)
+            let items = day.blocks(in: schedule.blocks)
+            let moment = CurrentMoment(items, now: now)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label("Daymark", systemImage: "clock")
+                        .font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Text(now.clockText)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Palette.dialMuted)
+                    Button {
+                        window.setCompact(false)
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 12, weight: .medium))
+                            .frame(width: 30, height: 26)
+                            .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open the full timetable")
+                    .accessibilityLabel("Open the full timetable")
+                }
+                Rectangle().fill(.white.opacity(0.13)).frame(height: 1)
+                MomentLine(moment: moment)
+                DayStrip(day: day, blocks: items, now: now)
+                HStack {
+                    Text("00")
+                    Spacer()
+                    Text("06")
+                    Spacer()
+                    Text("12")
+                    Spacer()
+                    Text("18")
+                    Spacer()
+                    Text("24")
+                }
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(Palette.dialMuted)
+                .padding(.top, -8)
+                .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .foregroundStyle(.white)
+            .background(Palette.dial)
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct MomentLine: View {
+    let moment: CurrentMoment
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(moment.label)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Palette.dialMuted)
+                Text(moment.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
+            }
+            Spacer(minLength: 0)
+            if let countdown = moment.countdown {
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(moment.block == nil ? "Starts in" : "Time left")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Palette.dialMuted)
+                    Text(countdown)
+                        .font(.system(size: 15, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Palette.mint)
+                        .contentTransition(.numericText(countsDown: true))
+                }
+            }
+        }
+        .frame(height: 40)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.19), value: moment.countdown)
+    }
+}
+
+struct DaymarkButton: ButtonStyle {
+    var primary = false
+    var selected = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(primary ? .white : Palette.ink)
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background(primary ? Palette.green : selected ? Palette.softMint : Palette.surface, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(primary ? .clear : Palette.line))
+            .overlay {
+                if configuration.isPressed {
+                    RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.09))
+                }
+            }
+    }
+}
+
+struct BlockEditor: View {
+    let schedule: Schedule
+    @State private var block: Block
+    @State private var minutes: String
+    @State private var error: String?
+    @State private var confirmDelete = false
+    @FocusState private var nameFocused: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    init(block: Block, schedule: Schedule) {
+        self.schedule = schedule
+        _block = State(initialValue: block)
+        _minutes = State(initialValue: String(block.minutes))
+    }
+
+    private var editing: Bool { schedule.blocks.contains { $0.id == block.id } }
+    private var valid: Bool {
+        !block.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (Int(minutes).map { (1...1440).contains($0) } ?? false)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(editing ? "Edit block" : "New block")
+                .font(.system(size: 27, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Task").font(.system(size: 12, weight: .medium))
+                TextField("What are you making time for?", text: $block.title)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 14))
+                    .focused($nameFocused)
+                    .accessibilityLabel("Task")
+            }
+
+            HStack(spacing: 10) {
+                DatePicker("Starts", selection: $block.start, displayedComponents: [.date, .hourAndMinute])
+                    .accessibilityLabel("Start date and time")
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 6) {
+                Text("Duration").font(.system(size: 12, weight: .medium))
+                TextField("Minutes", text: $minutes)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 50)
+                    .monospacedDigit()
+                    .accessibilityLabel("Duration in minutes")
+                Text("min")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.muted)
+                    .padding(.trailing, 4)
+                ForEach([15, 30, 60, 90], id: \.self) { value in
+                    Button(durationLabel(value)) { minutes = String(value) }
+                        .buttonStyle(DaymarkButton(selected: minutes == String(value)))
+                }
+            }
+            Toggle("Remind me at the start", isOn: $block.reminder)
+            if block.reminder && block.start <= .now {
+                Text("Reminders are sent for future start times.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.muted)
+            } else if block.reminder && schedule.notice != .ready {
+                Text("Enable macOS reminders in the planner to receive alerts.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.muted)
+            }
+            if let error {
+                Text(error).font(.system(size: 12)).foregroundStyle(.red)
+            }
+
+            HStack(spacing: 8) {
+                if editing {
+                    Button("Delete", role: .destructive) { confirmDelete = true }
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(editing ? "Save changes" : "Add block") { save() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!valid)
+            }
+        }
+        .padding(24)
+        .frame(width: 458)
+        .background(Palette.paper)
+        .tint(Palette.green)
+        .onAppear { nameFocused = true }
+        .alert("Delete this block?", isPresented: $confirmDelete) {
+            Button("Delete", role: .destructive) {
+                do {
+                    try schedule.delete(block.id)
+                    dismiss()
+                } catch {
+                    self.error = error.localizedDescription
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func save() {
+        guard valid, let duration = Int(minutes) else { return }
+        block.title = block.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        block.start = Calendar.current.dateInterval(of: .minute, for: block.start)?.start ?? block.start
+        block.minutes = duration
+        do {
+            try schedule.save(block)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
